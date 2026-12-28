@@ -67,7 +67,10 @@ Levels 1 and 2 have no buttons, to stay small. Double-click them to go back to l
 - No other monitoring program is needed. If MSI Afterburner or HWiNFO (with Shared Memory Support on) happens to be
   running, its sensors are also listed at the bottom of the details view.
 - Intel processor temperature, and AMD and Intel graphics, haven't been tested on real hardware yet. Reports are welcome.
-- The app doesn't connect to the internet. Settings are kept in `%APPDATA%\PC Monitor`.
+- **Updates:** when a new version is out, an **Update** button appears in the overlay (levels 3 and 4) and details view.
+- **Privacy:** the only thing the app does online is ask GitHub for the latest version, when it opens and every 6 hours,
+  and download it if you press Update. You can turn the check off in Settings. No readings are ever sent.
+- Settings are kept in `%APPDATA%\PC Monitor`.
 
 ## Build it yourself
 

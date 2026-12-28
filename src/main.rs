@@ -10,6 +10,7 @@ mod pdh;
 mod sensors;
 mod smbios;
 mod ui;
+mod update;
 
 use std::sync::{Arc, Mutex};
 
@@ -43,6 +44,8 @@ fn main() -> eframe::Result {
     if config.ask_admin && !relaunched && !ui::is_admin() && ui::relaunch_as_admin() {
         return Ok(());
     }
+
+    update::remove_old_version();
 
     // Keeps the readings updating while a game or render is using the whole processor.
     unsafe {

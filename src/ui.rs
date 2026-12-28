@@ -1,5 +1,5 @@
 //! The always-on-top window: a small overlay, and a full view with every detail.
-use crate::{Shared, cputemp::State, sensors::*};
+use crate::{Shared, cputemp::State, sensors::*, update};
 use eframe::egui::*;
 use std::collections::VecDeque;
 use std::sync::{
@@ -28,6 +28,7 @@ const BAD: Color32 = Color32::from_rgb(208, 59, 59);
 
 const COMPACT_WIDTH: f32 = 340.0;
 const HISTORY: usize = 120;
+const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 #[serde(default)]
@@ -36,6 +37,7 @@ pub struct Config {
     level: u8,
     /// Ask for administrator on opening, which FPS and CPU temperature need
     pub ask_admin: bool,
+    check_updates: bool,
     full: bool,
     fahrenheit: bool,
     opacity: f32,
@@ -49,6 +51,7 @@ impl Default for Config {
         Self {
             level: 3,
             ask_admin: true,
+            check_updates: true,
             full: false,
             fahrenheit: false,
             opacity: 0.92,
@@ -194,6 +197,11 @@ pub fn start_reading() -> (Shared, Arc<OnceLock<Context>>) {
     (shared, window)
 }
 
+fn check_for_updates(ctx: &Context) {
+    let ctx = ctx.clone();
+    update::check(move || ctx.request_repaint());
+}
+
 pub struct Monitor {
     shared: Shared,
     snap: Snapshot,
@@ -203,6 +211,8 @@ pub struct Monitor {
     saved: Config,
     locked: bool,
     settings: bool,
+    restarting: bool,
+    last_update_check: std::time::Instant,
     /// Window size last asked for, to match what the overlay shows
     fitted: Vec2,
 }
@@ -233,6 +243,9 @@ impl Monitor {
         ctx.set_zoom_factor(config.zoom);
 
         let _ = window.set(ctx.clone());
+        if config.check_updates {
+            check_for_updates(ctx);
+        }
         Self {
             shared,
             snap: Default::default(),
@@ -242,6 +255,8 @@ impl Monitor {
             config,
             locked: false,
             settings: false,
+            restarting: false,
+            last_update_check: std::time::Instant::now(),
             fitted: Vec2::ZERO,
         }
     }
@@ -385,6 +400,20 @@ impl Monitor {
             ui.checkbox(&mut self.config.fahrenheit, "Temperatures in °F");
             ui.checkbox(&mut self.config.ask_admin, "Ask for administrator when opening");
             ui.label(small("Needed for FPS and processor temperature."));
+            ui.checkbox(&mut self.config.check_updates, "Check for updates");
+            ui.horizontal(|ui| {
+                let note = match update::status() {
+                    update::Status::Checking => "checking…",
+                    update::Status::Latest => "up to date",
+                    update::Status::CheckFailed => "couldn't check",
+                    update::Status::Available(_) => "update available",
+                    _ => "",
+                };
+                ui.label(small(format!("Version {}  {note}", update::VERSION)));
+                if ui.small_button("Check now").clicked() {
+                    check_for_updates(&ctx);
+                }
+            });
             ui.add_space(4.0);
             let ready = self.keys.lock_ready.load(Ordering::Relaxed);
             if ui.add_enabled(ready, Button::new("Let clicks pass through to the game")).clicked() {
@@ -401,6 +430,32 @@ impl Monitor {
 
     fn temp(&self, c: f32) -> String {
         if self.config.fahrenheit { format!("{:.0}°F", c * 1.8 + 32.0) } else { format!("{c:.0}°C") }
+    }
+
+    /// Shown only when a newer version is out.
+    fn update_button(&self, ui: &mut Ui) {
+        if self.locked {
+            return;
+        }
+        match update::status() {
+            update::Status::Available(r) => {
+                let tip = "Downloads the new version from GitHub, then reopens PC Monitor.";
+                if action(ui, &format!("Update to version {}", r.version), tip) {
+                    let ctx = ui.ctx().clone();
+                    update::install(r, move || ctx.request_repaint());
+                }
+            }
+            update::Status::Installing => {
+                ui.label(small("Downloading the update…"));
+            }
+            update::Status::InstallFailed => {
+                ui.label(small("The update didn't work. This version still does."));
+                if action(ui, "Get it from GitHub", "Opens the download page.") {
+                    shell("open", update::PAGE, "");
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Shown only while something is missing that the user can switch on.
@@ -798,6 +853,16 @@ impl eframe::App for Monitor {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.take_new_readings();
+        if self.config.check_updates && self.last_update_check.elapsed() > UPDATE_EVERY {
+            self.last_update_check = std::time::Instant::now();
+            check_for_updates(&ctx);
+        }
+        if update::status() == update::Status::Ready && !self.restarting {
+            self.restarting = true;
+            self.config.save();
+            update::restart();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         let pressed = self.keys.pressed.swap(0, Ordering::Relaxed);
         if pressed & KEY_VIEW != 0 {
             self.set_view(&ctx, !self.config.full);
@@ -849,6 +914,7 @@ impl eframe::App for Monitor {
             if self.settings {
                 self.settings_panel(ui);
             }
+            self.update_button(ui);
             self.setup_help(ui);
         }
         if full {
