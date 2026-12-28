@@ -1,4 +1,5 @@
-//! Keeps to one running copy: a second one would take over the first one's FPS counter.
+//! Keeps to one running copy on the PC: a second one would take over the first one's FPS counter,
+//! which Windows shares between everyone signed in.
 use windows::Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*};
 use windows::core::w;
 
@@ -11,7 +12,7 @@ pub fn claim(wait_ms: u32) -> Option<Only> {
         // An error here means a copy running as administrator owns it.
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms as u64);
         loop {
-            if let Ok(m) = CreateMutexW(None, false, w!(r"Local\PcMonitorRunning")) {
+            if let Ok(m) = CreateMutexW(None, false, w!(r"Global\PcMonitorRunning")) {
                 let left = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
                 let r = WaitForSingleObject(m, left);
                 if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
